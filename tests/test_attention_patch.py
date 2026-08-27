@@ -12,3 +12,16 @@ def test_search_hyperplane():
     X = torch.rand(bsz, seq_len, head_dim, device=device)
     Y = search_hyperplane(X)
     assert torch.exp(torch.bmm(X, Y.unsqueeze(-1))).max() == 0
+
+
+def test_search_hyperplane_float16():
+    # In float16, the fake keys overflowed to +/-inf and produced NaN attention scores
+    # during decoding with masked_key_indices presses (see issues #250 and #268)
+    torch.manual_seed(0)
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    bsz, seq_len, head_dim = 4, 128, 64
+    X = torch.randn(bsz, seq_len, head_dim, dtype=torch.float16, device=device) + 1.0
+    Y = search_hyperplane(X)
+    assert Y.dtype == torch.float16
+    assert Y.isfinite().all()
+    assert torch.exp(torch.bmm(X, Y.unsqueeze(-1))).max() == 0

@@ -35,7 +35,15 @@ def search_hyperplane(X, max_iter: int = 1000):
     for _ in range(max_iter):
         mask = torch.bmm(X, Y.unsqueeze(-1)) <= 0
         if not mask.any():
-            return -1e5 * Y / Y.norm(dim=-1, keepdim=True) ** 2
+            # Compute in float32: in float16, the 1e5 factor alone exceeds the dtype's maximum (65504),
+            # so the fake keys overflow to +/-inf and later produce NaN attention scores (see #250, #268)
+            k = Y.float()
+            k = -1e5 * k / k.norm(dim=-1, keepdim=True) ** 2
+            # Uniform per-row rescale so the fake keys stay representable in the input dtype
+            # while preserving their direction, hence exp(<X, k>) = 0
+            finfo = torch.finfo(X.dtype)
+            scale = (0.9 * finfo.max / k.abs().amax(dim=-1, keepdim=True)).clamp(max=1.0)
+            return (k * scale).to(X.dtype)
         Y += (X * mask).sum(1) / mask.sum(1).clamp(min=1)
     raise ValueError("Could not find fake keys such that for every query q, exp(<q, k>) = 0")
 
